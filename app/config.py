@@ -17,6 +17,8 @@ class Settings:
         self.jwt_algorithm = os.getenv("JWT_ALGORITHM", "HS256")
         self.access_token_minutes = int(os.getenv("ACCESS_TOKEN_MINUTES", "60"))
         self.stale_reading_hours = int(os.getenv("STALE_READING_HOURS", "24"))
+        self.llm_api_key = os.getenv("LLM_API_KEY")
+        self.gemini_model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 
 
 @lru_cache

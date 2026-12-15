@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.models.tables import HealthSnapshot, SensorReading
+from app.services.alerts import alert_service
 from ml.features import make_features
 
 
@@ -195,6 +196,7 @@ class ScoringService:
         db.add(snapshot)
         db.commit()
         db.refresh(snapshot)
+        alert_service.process_snapshot(db, snapshot)
         return snapshot
 
 

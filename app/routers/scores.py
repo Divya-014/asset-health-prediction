@@ -8,6 +8,7 @@ from app.models.tables import Asset, HealthSnapshot, User
 from app.schemas.scoring import HealthScoreResponse, ScoreReason
 from app.security import get_current_user
 from app.services.scoring import scoring_service
+from app.services.recommendations import recommendation_service
 
 
 router = APIRouter(prefix="/assets/{asset_id}", tags=["scoring"])
@@ -41,6 +42,39 @@ def get_latest_score(
     if snapshot is None:
         snapshot = scoring_service.score_asset(db, asset_id)
     return snapshot_response(asset_id, snapshot)
+
+
+@router.get("/recommendation")
+def get_recommendation(
+    asset_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> dict:
+    asset = db.get(Asset, asset_id)
+    if asset is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Asset not found.")
+    snapshot = db.scalar(
+        select(HealthSnapshot)
+        .where(HealthSnapshot.asset_id == asset_id)
+        .order_by(HealthSnapshot.scored_at.desc())
+    )
+    if snapshot is None:
+        snapshot = scoring_service.score_asset(db, asset_id)
+
+    reasons = []
+    if snapshot.top_reasons:
+        reasons = json.loads(snapshot.top_reasons)
+    recommendation = recommendation_service.recommend(
+        asset.asset_type,
+        snapshot.health_band or "Unknown",
+        reasons,
+    )
+    return {
+        "asset_id": asset_id,
+        "health_band": snapshot.health_band,
+        "recommendation": recommendation,
+        "uses_template": recommendation_service.last_used_template,
+    }
 
 
 def snapshot_response(asset_id: str, snapshot: HealthSnapshot) -> HealthScoreResponse:
