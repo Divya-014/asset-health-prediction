@@ -8,6 +8,7 @@ from app.database import Base, engine
 from app.routers.auth import router as auth_router
 from app.routers.assets import router as assets_router
 from app.routers.readings import router as readings_router
+from app.routers.scores import router as scores_router
 from app.routers.users import router as users_router
 
 
@@ -16,6 +17,7 @@ app = FastAPI(title=settings.app_name, version="0.1.0")
 app.include_router(auth_router)
 app.include_router(assets_router)
 app.include_router(readings_router)
+app.include_router(scores_router)
 app.include_router(users_router)
 
 

@@ -11,6 +11,7 @@ from app.database import get_db
 from app.models.tables import Asset, SensorReading, User
 from app.schemas.readings import SensorReadingCreate, SensorReadingResponse
 from app.security import require_roles
+from app.services.scoring import scoring_service
 
 
 router = APIRouter(prefix="/assets/{asset_id}/readings", tags=["readings"])
@@ -83,6 +84,7 @@ def insert_readings(
         accepted += 1
 
     db.commit()
+    scoring_service.score_asset(db, asset.id)
     return accepted, duplicate_count
 
 
