@@ -5,6 +5,7 @@ from pydantic import BaseModel
 
 
 class DashboardSummary(BaseModel):
+    active_assets: int
     good: int
     watch: int
     critical: int
@@ -12,6 +13,7 @@ class DashboardSummary(BaseModel):
     stale: int
     open_work_orders: int
     predicted_failures: int
+    open_alerts: int
 
 
 class AssetTrend(BaseModel):

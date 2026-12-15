@@ -3,7 +3,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models.tables import Asset, HealthSnapshot, User, WorkOrder
+from app.models.tables import Alert, Asset, HealthSnapshot, User, WorkOrder
 from app.schemas.dashboard import AssetTrend, DashboardSummary
 from app.security import get_current_user
 
@@ -45,8 +45,10 @@ def dashboard_summary(
     open_work_orders = len(
         db.scalars(select(WorkOrder).where(WorkOrder.status != "closed")).all()
     )
+    open_alerts = len(db.scalars(select(Alert).where(Alert.status == "open")).all())
 
     return DashboardSummary(
+        active_assets=len(assets),
         good=counts["Good"],
         watch=counts["Watch"],
         critical=counts["Critical"],
@@ -54,6 +56,7 @@ def dashboard_summary(
         stale=stale,
         open_work_orders=open_work_orders,
         predicted_failures=predicted_failures,
+        open_alerts=open_alerts,
     )
 
 
