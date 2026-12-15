@@ -6,12 +6,16 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.config import get_settings
 from app.database import Base, engine
 from app.routers.auth import router as auth_router
+from app.routers.assets import router as assets_router
+from app.routers.readings import router as readings_router
 from app.routers.users import router as users_router
 
 
 settings = get_settings()
 app = FastAPI(title=settings.app_name, version="0.1.0")
 app.include_router(auth_router)
+app.include_router(assets_router)
+app.include_router(readings_router)
 app.include_router(users_router)
 
 
@@ -30,7 +34,22 @@ def error_response(status_code: int, code: str, message: str, details: object = 
 
 @app.exception_handler(RequestValidationError)
 async def validation_error_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
-    return error_response(422, "VALIDATION_ERROR", "The request contains invalid fields.", exc.errors())
+    details = []
+    for error in exc.errors():
+        details.append(
+            {
+                "type": error.get("type"),
+                "loc": [str(part) for part in error.get("loc", ())],
+                "msg": str(error.get("msg")),
+                "input": error.get("input"),
+            }
+        )
+    return error_response(
+        422,
+        "VALIDATION_ERROR",
+        "The request contains invalid fields.",
+        details,
+    )
 
 
 @app.exception_handler(StarletteHTTPException)
