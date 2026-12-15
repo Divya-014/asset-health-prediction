@@ -3,3 +3,15 @@ pandas
 numpy
 joblib
 shap
+fastapi
+uvicorn[standard]
+sqlalchemy
+alembic
+pydantic-settings
+python-dotenv
+python-jose[cryptography]
+passlib[bcrypt]
+python-multipart
+psycopg2-binary
+pytest
+httpx
