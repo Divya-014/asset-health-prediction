@@ -5,10 +5,14 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.config import get_settings
 from app.database import Base, engine
+from app.routers.auth import router as auth_router
+from app.routers.users import router as users_router
 
 
 settings = get_settings()
 app = FastAPI(title=settings.app_name, version="0.1.0")
+app.include_router(auth_router)
+app.include_router(users_router)
 
 
 @app.on_event("startup")
@@ -31,7 +35,14 @@ async def validation_error_handler(request: Request, exc: RequestValidationError
 
 @app.exception_handler(StarletteHTTPException)
 async def http_error_handler(request: Request, exc: StarletteHTTPException) -> JSONResponse:
-    code = "NOT_FOUND" if exc.status_code == 404 else "HTTP_ERROR"
+    codes = {
+        400: "BAD_REQUEST",
+        401: "UNAUTHORIZED",
+        403: "FORBIDDEN",
+        404: "NOT_FOUND",
+        409: "CONFLICT",
+    }
+    code = codes.get(exc.status_code, "HTTP_ERROR")
     return error_response(exc.status_code, code, str(exc.detail))
 
 
