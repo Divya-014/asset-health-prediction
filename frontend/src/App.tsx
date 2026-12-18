@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import {
@@ -11,9 +11,11 @@ import {
   ChevronRight,
   LayoutDashboard,
   LogOut,
+  Plus,
   Search,
   Settings,
   Wrench,
+  X,
 } from 'lucide-react'
 import {
   Area,
@@ -24,27 +26,55 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import { api } from './api'
-import type { Alert, Asset, AssetTrend, DashboardSummary, WorkOrder } from './api'
+import { api, getErrorMessage } from './api'
+import type { Alert, Asset, AssetTrend, DashboardSummary, User, WorkOrder } from './api'
+import { AssetDetailModal } from './components/AssetDetailModal'
+import { SettingsPage } from './components/SettingsPage'
 
-type Page = 'overview' | 'assets' | 'alerts' | 'work-orders'
+type Page = 'overview' | 'assets' | 'alerts' | 'work-orders' | 'settings'
+const ASSET_TYPES = ['chiller', 'pump', 'generator', 'ahu', 'elevator'] as const
+const PRIORITIES = ['low', 'medium', 'high', 'critical'] as const
 
 function LoginPage({ onLogin }: { onLogin: () => void }) {
+  const [mode, setMode] = useState<'login' | 'signup'>('login')
+  const [fullName, setFullName] = useState('')
   const [email, setEmail] = useState('admin@example.com')
   const [password, setPassword] = useState('admin123')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+
+  function switchMode(nextMode: 'login' | 'signup') {
+    setMode(nextMode)
+    setError('')
+    if (nextMode === 'signup') {
+      setEmail('')
+      setPassword('')
+    } else {
+      setEmail('admin@example.com')
+      setPassword('admin123')
+    }
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault()
     setError('')
     setLoading(true)
     try {
+      if (mode === 'signup') {
+        await api.post('/auth/signup', { full_name: fullName, email, password })
+      }
       const response = await api.post('/auth/login', { email, password })
       localStorage.setItem('asset_health_token', response.data.access_token)
       onLogin()
-    } catch {
-      setError('Login failed. Check the email and password.')
+    } catch (err) {
+      setError(
+        getErrorMessage(
+          err,
+          mode === 'signup'
+            ? 'Could not create account. Check your details.'
+            : 'Login failed. Check the email and password.',
+        ),
+      )
     } finally {
       setLoading(false)
     }
@@ -61,30 +91,68 @@ function LoginPage({ onLogin }: { onLogin: () => void }) {
       <section className="login-panel">
         <form className="login-card" onSubmit={submit}>
           <div>
-            <p className="eyebrow">Welcome back</p>
-            <h2>Sign in</h2>
+            <p className="eyebrow">{mode === 'login' ? 'Welcome back' : 'New technician account'}</p>
+            <h2>{mode === 'login' ? 'Sign in' : 'Create account'}</h2>
           </div>
+
+          <div className="segmented">
+            <button type="button" className={mode === 'login' ? 'active' : ''} onClick={() => switchMode('login')}>
+              Sign in
+            </button>
+            <button type="button" className={mode === 'signup' ? 'active' : ''} onClick={() => switchMode('signup')}>
+              Sign up
+            </button>
+          </div>
+
+          {mode === 'signup' && (
+            <label>
+              Full name
+              <input
+                value={fullName}
+                onChange={(event) => setFullName(event.target.value)}
+                minLength={2}
+                placeholder="Jane Doe"
+                required
+              />
+            </label>
+          )}
           <label>
             Email
             <input value={email} onChange={(event) => setEmail(event.target.value)} type="email" required />
           </label>
           <label>
             Password
-            <input value={password} onChange={(event) => setPassword(event.target.value)} type="password" required />
+            <input
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              type="password"
+              minLength={mode === 'signup' ? 8 : undefined}
+              required
+            />
           </label>
           {error && <p className="form-error">{error}</p>}
           <button className="primary-button" disabled={loading} type="submit">
-            {loading ? 'Signing in...' : 'Sign in'}
+            {loading ? 'Please wait...' : mode === 'login' ? 'Sign in' : 'Create account'}
           </button>
-          <p className="demo-note">Demo: admin@example.com / admin123</p>
+          {mode === 'login' ? (
+            <p className="demo-note">Demo: admin@example.com / admin123 · manager@example.com / manager123 · tech@example.com / tech123</p>
+          ) : (
+            <p className="demo-note">New accounts register with the Technician role.</p>
+          )}
         </form>
       </section>
     </main>
   )
 }
 
-function Sidebar({ page, onNavigate, onLogout }: {
+function Sidebar({
+  page,
+  currentUser,
+  onNavigate,
+  onLogout,
+}: {
   page: Page
+  currentUser: User | null
   onNavigate: (page: Page) => void
   onLogout: () => void
 }) {
@@ -112,14 +180,32 @@ function Sidebar({ page, onNavigate, onLogout }: {
         })}
       </nav>
       <div className="sidebar-bottom">
-        <button className="nav-item"><Settings size={18} /> Settings</button>
+        {currentUser && (
+          <div className="user-pill">
+            <strong>{currentUser.full_name}</strong>
+            <span>{currentUser.role}</span>
+          </div>
+        )}
+        <button className={page === 'settings' ? 'nav-item active' : 'nav-item'} onClick={() => onNavigate('settings')}>
+          <Settings size={18} /> Settings
+        </button>
         <button className="nav-item" onClick={onLogout}><LogOut size={18} /> Sign out</button>
       </div>
     </aside>
   )
 }
 
-function Overview({ summary, trends }: { summary: DashboardSummary | null, trends: AssetTrend[] }) {
+function Overview({
+  summary,
+  trends,
+  onNavigate,
+  onSelectAsset,
+}: {
+  summary: DashboardSummary | null
+  trends: AssetTrend[]
+  onNavigate: (page: Page) => void
+  onSelectAsset: (assetId: string) => void
+}) {
   const chartAssets = trends.filter((asset) => asset.trend.length).slice(0, 5)
   const chartData = chartAssets[0]?.trend.map((point, index) => {
     const row: Record<string, string | number | null> = { date: point.scored_at.slice(5, 10) }
@@ -134,7 +220,9 @@ function Overview({ summary, trends }: { summary: DashboardSummary | null, trend
     <div className="page-stack">
       <header className="page-header">
         <div><p className="eyebrow">Operations overview</p><h1>Good morning</h1></div>
-        <button className="icon-button" title="Search"><Search size={19} /></button>
+        <button className="icon-button" title="Search assets" onClick={() => onNavigate('assets')}>
+          <Search size={19} />
+        </button>
       </header>
 
       <section className="metric-grid">
@@ -185,12 +273,17 @@ function Overview({ summary, trends }: { summary: DashboardSummary | null, trend
           </div>
           <div className="watchlist">
             {trends.filter((asset) => asset.health_band && asset.health_band !== 'Good').slice(0, 5).map((asset) => (
-              <div className="watch-row" key={asset.asset_id}>
+              <button
+                type="button"
+                className="watch-row clickable-row"
+                key={asset.asset_id}
+                onClick={() => onSelectAsset(asset.asset_id)}
+              >
                 <div className={`asset-avatar ${asset.asset_type}`}>{asset.asset_type.slice(0, 1).toUpperCase()}</div>
                 <div className="watch-name"><strong>{asset.name}</strong><span>{asset.asset_type}</span></div>
                 <span className={`band ${asset.health_band?.toLowerCase()}`}>{asset.health_band}</span>
                 <ChevronRight size={17} />
-              </div>
+              </button>
             ))}
             {!trends.some((asset) => asset.health_band && asset.health_band !== 'Good') && (
               <div className="empty-state">No elevated-risk assets.</div>
@@ -217,66 +310,342 @@ function Metric({ label, value, color, icon }: {
   )
 }
 
-function AssetsPage() {
+function AssetsPage({
+  currentUser,
+  refreshTick,
+  onSelectAsset,
+  onUpdated,
+}: {
+  currentUser: User | null
+  refreshTick: number
+  onSelectAsset: (assetId: string) => void
+  onUpdated: () => void
+}) {
   const [assets, setAssets] = useState<Asset[]>([])
   const [trends, setTrends] = useState<AssetTrend[]>([])
   const [search, setSearch] = useState('')
-  useEffect(() => {
-    Promise.all([api.get('/assets'), api.get('/dashboard/trend')])
+  const [activeOnly, setActiveOnly] = useState(true)
+  const [error, setError] = useState('')
+
+  // Add / Edit modal state
+  const [editingAsset, setEditingAsset] = useState<Asset | null>(null)
+  const [showAssetForm, setShowAssetForm] = useState(false)
+  const [name, setName] = useState('')
+  const [assetType, setAssetType] = useState<string>('pump')
+  const [location, setLocation] = useState('')
+  const [make, setMake] = useState('')
+  const [model, setModel] = useState('')
+  const [serialNumber, setSerialNumber] = useState('')
+  const [installDate, setInstallDate] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [formError, setFormError] = useState('')
+
+  const isAdmin = currentUser?.role === 'Admin'
+
+  const loadAssets = useCallback(() => {
+    Promise.all([
+      api.get<Asset[]>('/assets', { params: { active_only: activeOnly } }),
+      api.get<AssetTrend[]>('/dashboard/trend'),
+    ])
       .then(([assetResponse, trendResponse]) => {
         setAssets(assetResponse.data)
         setTrends(trendResponse.data)
+        setError('')
       })
-      .catch(() => {
+      .catch((err) => {
         setAssets([])
         setTrends([])
+        setError(getErrorMessage(err, 'Failed to load assets.'))
       })
-  }, [])
-  const filtered = assets.filter((asset) => `${asset.name} ${asset.asset_type} ${asset.location}`.toLowerCase().includes(search.toLowerCase()))
+  }, [activeOnly])
+
+  useEffect(() => {
+    loadAssets()
+  }, [loadAssets, refreshTick])
+
+  function openCreateModal() {
+    setEditingAsset(null)
+    setName('')
+    setAssetType('pump')
+    setLocation('')
+    setMake('')
+    setModel('')
+    setSerialNumber('')
+    setInstallDate('')
+    setFormError('')
+    setShowAssetForm(true)
+  }
+
+  function openEditModal(asset: Asset) {
+    setEditingAsset(asset)
+    setName(asset.name)
+    setAssetType(asset.asset_type)
+    setLocation(asset.location)
+    setMake(asset.make || '')
+    setModel(asset.model || '')
+    setSerialNumber(asset.serial_number || '')
+    setInstallDate(asset.install_date || '')
+    setFormError('')
+    setShowAssetForm(true)
+  }
+
+  async function submitAsset(event: FormEvent) {
+    event.preventDefault()
+    setSaving(true)
+    setFormError('')
+    const payload = {
+      name,
+      asset_type: assetType,
+      location,
+      make: make.trim() || null,
+      model: model.trim() || null,
+      serial_number: serialNumber.trim() || null,
+      install_date: installDate.trim() || null,
+    }
+    try {
+      if (editingAsset) {
+        await api.patch(`/assets/${editingAsset.id}`, payload)
+      } else {
+        await api.post('/assets', payload)
+      }
+      setShowAssetForm(false)
+      loadAssets()
+      onUpdated()
+    } catch (err) {
+      setFormError(getErrorMessage(err, 'Could not save asset.'))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function deactivateAsset(asset: Asset) {
+    if (!window.confirm(`Deactivate "${asset.name}"? Historical readings and logs will be preserved.`)) {
+      return
+    }
+    try {
+      await api.delete(`/assets/${asset.id}`)
+      loadAssets()
+      onUpdated()
+    } catch (err) {
+      setError(getErrorMessage(err, 'Could not deactivate asset.'))
+    }
+  }
+
+  const filtered = assets.filter((asset) =>
+    `${asset.name} ${asset.asset_type} ${asset.location} ${asset.serial_number || ''}`
+      .toLowerCase()
+      .includes(search.toLowerCase()),
+  )
   const trendByAsset = new Map(trends.map((trend) => [trend.asset_id, trend]))
 
   return (
     <div className="page-stack">
       <header className="page-header">
         <div><p className="eyebrow">Asset register</p><h1>Assets</h1></div>
-        <div className="search-box"><Search size={17} /><input placeholder="Search assets" value={search} onChange={(event) => setSearch(event.target.value)} /></div>
+        <div className="header-controls">
+          <div className="segmented">
+            <button className={activeOnly ? 'active' : ''} onClick={() => setActiveOnly(true)}>Active</button>
+            <button className={!activeOnly ? 'active' : ''} onClick={() => setActiveOnly(false)}>All</button>
+          </div>
+          <div className="search-box">
+            <Search size={17} />
+            <input placeholder="Search assets" value={search} onChange={(event) => setSearch(event.target.value)} />
+          </div>
+          {isAdmin && (
+            <button className="primary-button compact" onClick={openCreateModal}>
+              <Plus size={16} /> Add asset
+            </button>
+          )}
+        </div>
       </header>
+
+      {error && <p className="form-error">{error}</p>}
+
       <section className="card table-card">
         <table>
-          <thead><tr><th>Asset</th><th>Type</th><th>Location</th><th>Make / Model</th><th>Health</th><th>Status</th></tr></thead>
+          <thead>
+            <tr>
+              <th>Asset</th>
+              <th>Type</th>
+              <th>Location</th>
+              <th>Make / Model</th>
+              <th>Health</th>
+              <th>Status</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
           <tbody>
-            {filtered.map((asset) => (
-              (() => {
-                const trend = trendByAsset.get(asset.id)
-                return (
-              <tr key={asset.id}>
-                <td><div className="table-asset"><div className={`asset-avatar ${asset.asset_type}`}>{asset.asset_type.slice(0, 1).toUpperCase()}</div><strong>{asset.name}</strong></div></td>
-                <td>{asset.asset_type}</td>
-                <td>{asset.location}</td>
-                <td>{asset.make || '—'} {asset.model || ''}</td>
-                <td>{trend?.health_band ? <span className={`band ${trend.health_band.toLowerCase()}`}>{trend.health_band} · {trend.current_health_score ?? '—'}</span> : <span className="status-inactive">No score</span>}</td>
-                <td><span className={asset.is_active ? 'status-active' : 'status-inactive'}>{asset.is_active ? 'Active' : 'Inactive'}</span></td>
-              </tr>
-                )
-              })()
-            ))}
+            {filtered.map((asset) => {
+              const trend = trendByAsset.get(asset.id)
+              return (
+                <tr key={asset.id}>
+                  <td>
+                    <button type="button" className="link-cell" onClick={() => onSelectAsset(asset.id)}>
+                      <div className="table-asset">
+                        <div className={`asset-avatar ${asset.asset_type}`}>{asset.asset_type.slice(0, 1).toUpperCase()}</div>
+                        <div>
+                          <strong>{asset.name}</strong>
+                          {asset.serial_number && <span className="table-subtext">SN: {asset.serial_number}</span>}
+                        </div>
+                      </div>
+                    </button>
+                  </td>
+                  <td>{asset.asset_type}</td>
+                  <td>{asset.location}</td>
+                  <td>{asset.make || '—'} {asset.model || ''}</td>
+                  <td>
+                    {trend?.health_band ? (
+                      <span className={`band ${trend.health_band.toLowerCase()}`}>
+                        {trend.health_band} · {trend.current_health_score ?? '—'}
+                      </span>
+                    ) : (
+                      <span className="status-inactive">{trend?.is_stale ? 'Stale / none' : 'No score'}</span>
+                    )}
+                  </td>
+                  <td>
+                    <span className={asset.is_active ? 'status-active' : 'status-inactive'}>
+                      {asset.is_active ? 'Active' : 'Inactive'}
+                    </span>
+                  </td>
+                  <td>
+                    <div className="inline-actions">
+                      <button className="secondary-button small" onClick={() => onSelectAsset(asset.id)}>
+                        Inspect
+                      </button>
+                      {isAdmin && (
+                        <>
+                          <button className="secondary-button small" onClick={() => openEditModal(asset)}>
+                            Edit
+                          </button>
+                          {asset.is_active && (
+                            <button className="danger-button small" onClick={() => deactivateAsset(asset)}>
+                              Retire
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              )
+            })}
           </tbody>
         </table>
         {!filtered.length && <div className="empty-state">No assets found.</div>}
       </section>
+
+      {showAssetForm && (
+        <div className="modal-backdrop" onClick={() => setShowAssetForm(false)}>
+          <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <div>
+                <p className="eyebrow">Asset register</p>
+                <h2>{editingAsset ? 'Edit asset' : 'Add new asset'}</h2>
+              </div>
+              <button className="icon-button" onClick={() => setShowAssetForm(false)}><X size={18} /></button>
+            </div>
+            <form className="form-stack" onSubmit={submitAsset}>
+              <div className="form-grid-2">
+                <label>
+                  Name
+                  <input value={name} onChange={(e) => setName(e.target.value)} minLength={2} required />
+                </label>
+                <label>
+                  Asset type
+                  <select value={assetType} onChange={(e) => setAssetType(e.target.value)}>
+                    {ASSET_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+                  </select>
+                </label>
+                <label>
+                  Location
+                  <input value={location} onChange={(e) => setLocation(e.target.value)} required />
+                </label>
+                <label>
+                  Serial number (optional)
+                  <input value={serialNumber} onChange={(e) => setSerialNumber(e.target.value)} />
+                </label>
+                <label>
+                  Make (optional)
+                  <input value={make} onChange={(e) => setMake(e.target.value)} />
+                </label>
+                <label>
+                  Model (optional)
+                  <input value={model} onChange={(e) => setModel(e.target.value)} />
+                </label>
+                <label>
+                  Install date (optional)
+                  <input type="date" value={installDate} onChange={(e) => setInstallDate(e.target.value)} />
+                </label>
+              </div>
+              {formError && <p className="form-error">{formError}</p>}
+              <div className="modal-footer">
+                <button type="button" className="secondary-button" onClick={() => setShowAssetForm(false)}>Cancel</button>
+                <button type="submit" className="primary-button compact" disabled={saving}>
+                  {saving ? 'Saving...' : editingAsset ? 'Save changes' : 'Create asset'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
 
-function AlertsPage() {
+function AlertsPage({
+  currentUser,
+  refreshTick,
+  onSelectAsset,
+  onUpdated,
+}: {
+  currentUser: User | null
+  refreshTick: number
+  onSelectAsset: (assetId: string) => void
+  onUpdated: () => void
+}) {
   const [alerts, setAlerts] = useState<Alert[]>([])
+  const [assets, setAssets] = useState<Asset[]>([])
   const [filter, setFilter] = useState('open')
+  const [closingId, setClosingId] = useState<string | null>(null)
+  const [error, setError] = useState('')
+
+  const canManage = currentUser?.role === 'Admin' || currentUser?.role === 'Maintenance Manager'
+
+  const loadAlerts = useCallback(() => {
+    Promise.all([
+      api.get<Alert[]>('/alerts', { params: { open_only: filter === 'open' } }),
+      api.get<Asset[]>('/assets', { params: { active_only: false } }),
+    ])
+      .then(([alertRes, assetRes]) => {
+        setAlerts(alertRes.data)
+        setAssets(assetRes.data)
+        setError('')
+      })
+      .catch((err) => {
+        setAlerts([])
+        setError(getErrorMessage(err, 'Failed to load alerts.'))
+      })
+  }, [filter])
 
   useEffect(() => {
-    api.get('/alerts', { params: { open_only: filter === 'open' } })
-      .then((response) => setAlerts(response.data))
-      .catch(() => setAlerts([]))
-  }, [filter])
+    loadAlerts()
+  }, [loadAlerts, refreshTick])
+
+  async function closeAlert(alertId: string) {
+    setClosingId(alertId)
+    setError('')
+    try {
+      await api.post(`/alerts/${alertId}/close`)
+      loadAlerts()
+      onUpdated()
+    } catch (err) {
+      setError(getErrorMessage(err, 'Could not close alert.'))
+    } finally {
+      setClosingId(null)
+    }
+  }
+
+  const assetNameById = new Map(assets.map((a) => [a.id, a.name]))
 
   return (
     <div className="page-stack">
@@ -287,17 +656,50 @@ function AlertsPage() {
           <button className={filter === 'all' ? 'active' : ''} onClick={() => setFilter('all')}>All</button>
         </div>
       </header>
+
+      {error && <p className="form-error">{error}</p>}
+
       <section className="card table-card">
         <table>
-          <thead><tr><th>Alert</th><th>Severity</th><th>Occurrences</th><th>Last seen</th><th>Status</th></tr></thead>
+          <thead>
+            <tr>
+              <th>Alert</th>
+              <th>Asset</th>
+              <th>Severity</th>
+              <th>Occurrences</th>
+              <th>Last seen</th>
+              <th>Status</th>
+              {canManage && <th>Action</th>}
+            </tr>
+          </thead>
           <tbody>
             {alerts.map((alert) => (
               <tr key={alert.id}>
                 <td><strong>{alert.title}</strong><span className="table-subtext">{alert.message}</span></td>
+                <td>
+                  <button type="button" className="link-cell" onClick={() => onSelectAsset(alert.asset_id)}>
+                    {assetNameById.get(alert.asset_id) ?? alert.asset_id}
+                  </button>
+                </td>
                 <td><span className={`priority ${alert.severity}`}>{alert.severity}</span></td>
                 <td>{alert.occurrence_count}</td>
                 <td>{new Date(alert.last_seen).toLocaleString()}</td>
                 <td><span className={alert.status === 'open' ? 'status-work open' : 'status-work closed'}>{alert.status}</span></td>
+                {canManage && (
+                  <td>
+                    {alert.status === 'open' ? (
+                      <button
+                        className="secondary-button small"
+                        disabled={closingId === alert.id}
+                        onClick={() => closeAlert(alert.id)}
+                      >
+                        {closingId === alert.id ? 'Closing...' : 'Close'}
+                      </button>
+                    ) : (
+                      <span className="table-subtext">—</span>
+                    )}
+                  </td>
+                )}
               </tr>
             ))}
           </tbody>
@@ -308,52 +710,392 @@ function AlertsPage() {
   )
 }
 
-function WorkOrdersPage() {
+function WorkOrdersPage({
+  currentUser,
+  refreshTick,
+  onSelectAsset,
+  onUpdated,
+}: {
+  currentUser: User | null
+  refreshTick: number
+  onSelectAsset: (assetId: string) => void
+  onUpdated: () => void
+}) {
   const [orders, setOrders] = useState<WorkOrder[]>([])
+  const [assets, setAssets] = useState<Asset[]>([])
+  const [technicians, setTechnicians] = useState<User[]>([])
   const [filter, setFilter] = useState('')
+  const [error, setError] = useState('')
+
+  // Create WO modal
+  const [showCreate, setShowCreate] = useState(false)
+  const [assetId, setAssetId] = useState('')
+  const [title, setTitle] = useState('')
+  const [description, setDescription] = useState('')
+  const [priority, setPriority] = useState<string>('medium')
+  const [creating, setCreating] = useState(false)
+
+  // Assign modal
+  const [assigningOrder, setAssigningOrder] = useState<WorkOrder | null>(null)
+  const [technicianId, setTechnicianId] = useState('')
+  const [assigning, setAssigning] = useState(false)
+
+  // Complete modal
+  const [completingOrder, setCompletingOrder] = useState<WorkOrder | null>(null)
+  const [workDone, setWorkDone] = useState('')
+  const [notes, setNotes] = useState('')
+  const [completing, setCompleting] = useState(false)
+
+  const [modalError, setModalError] = useState('')
+
+  const canManage = currentUser?.role === 'Admin' || currentUser?.role === 'Maintenance Manager'
+
+  const loadData = useCallback(async () => {
+    try {
+      const requests: [Promise<{ data: WorkOrder[] }>, Promise<{ data: Asset[] }>] = [
+        api.get<WorkOrder[]>('/work-orders'),
+        api.get<Asset[]>('/assets', { params: { active_only: false } }),
+      ]
+      const [ordersRes, assetsRes] = await Promise.all(requests)
+      setOrders(ordersRes.data)
+      setAssets(assetsRes.data)
+      if (!assetId && assetsRes.data.length) {
+        setAssetId(assetsRes.data[0].id)
+      }
+      if (canManage) {
+        const techRes = await api.get<User[]>('/users/technicians')
+        setTechnicians(techRes.data)
+      }
+      setError('')
+    } catch (err) {
+      setOrders([])
+      setError(getErrorMessage(err, 'Failed to load work orders.'))
+    }
+  }, [canManage])
+
   useEffect(() => {
-    api.get('/work-orders').then((response) => setOrders(response.data)).catch(() => setOrders([]))
-  }, [])
-  const filtered = orders.filter((order) => `${order.title} ${order.status} ${order.priority}`.toLowerCase().includes(filter.toLowerCase()))
+    loadData()
+  }, [loadData, refreshTick])
+
+  async function submitCreate(event: FormEvent) {
+    event.preventDefault()
+    setCreating(true)
+    setModalError('')
+    try {
+      await api.post('/work-orders', {
+        asset_id: assetId,
+        title,
+        description: description.trim() || null,
+        priority,
+      })
+      setShowCreate(false)
+      setTitle('')
+      setDescription('')
+      await loadData()
+      onUpdated()
+    } catch (err) {
+      setModalError(getErrorMessage(err, 'Could not create work order.'))
+    } finally {
+      setCreating(false)
+    }
+  }
+
+  function openAssignModal(order: WorkOrder) {
+    setAssigningOrder(order)
+    setTechnicianId(order.technician_id || technicians[0]?.id || '')
+    setModalError('')
+  }
+
+  async function submitAssign(event: FormEvent) {
+    event.preventDefault()
+    if (!assigningOrder) return
+    setAssigning(true)
+    setModalError('')
+    try {
+      await api.patch(`/work-orders/${assigningOrder.id}/assign`, { technician_id: technicianId.trim() })
+      setAssigningOrder(null)
+      await loadData()
+      onUpdated()
+    } catch (err) {
+      setModalError(getErrorMessage(err, 'Could not assign technician.'))
+    } finally {
+      setAssigning(false)
+    }
+  }
+
+  function openCompleteModal(order: WorkOrder) {
+    setCompletingOrder(order)
+    setWorkDone('')
+    setNotes('')
+    setModalError('')
+  }
+
+  async function submitComplete(event: FormEvent) {
+    event.preventDefault()
+    if (!completingOrder) return
+    setCompleting(true)
+    setModalError('')
+    try {
+      await api.post(`/work-orders/${completingOrder.id}/complete`, {
+        work_done: workDone,
+        notes: notes.trim() || null,
+      })
+      setCompletingOrder(null)
+      await loadData()
+      onUpdated()
+    } catch (err) {
+      setModalError(getErrorMessage(err, 'Could not complete work order.'))
+    } finally {
+      setCompleting(false)
+    }
+  }
+
+  const assetNameById = new Map(assets.map((a) => [a.id, a.name]))
+  const techNameById = new Map(technicians.map((t) => [t.id, t.full_name]))
+
+  const filtered = orders.filter((order) => {
+    const assetName = assetNameById.get(order.asset_id) || ''
+    return `${order.title} ${assetName} ${order.status} ${order.priority}`
+      .toLowerCase()
+      .includes(filter.toLowerCase())
+  })
 
   return (
     <div className="page-stack">
       <header className="page-header">
         <div><p className="eyebrow">Maintenance</p><h1>Work orders</h1></div>
-        <div className="search-box"><Search size={17} /><input placeholder="Filter work orders" value={filter} onChange={(event) => setFilter(event.target.value)} /></div>
+        <div className="header-controls">
+          <div className="search-box">
+            <Search size={17} />
+            <input placeholder="Filter work orders" value={filter} onChange={(event) => setFilter(event.target.value)} />
+          </div>
+          {canManage && (
+            <button
+              className="primary-button compact"
+              onClick={() => {
+                setModalError('')
+                setShowCreate(true)
+              }}
+            >
+              <Plus size={16} /> New work order
+            </button>
+          )}
+        </div>
       </header>
+
+      {error && <p className="form-error">{error}</p>}
+
       <section className="card table-card">
         <table>
-          <thead><tr><th>Work order</th><th>Priority</th><th>Status</th><th>Created</th></tr></thead>
+          <thead>
+            <tr>
+              <th>Work order</th>
+              <th>Asset</th>
+              <th>Priority</th>
+              <th>Status</th>
+              <th>Assignee</th>
+              <th>Created</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
           <tbody>
-            {filtered.map((order) => (
-              <tr key={order.id}>
-                <td><strong>{order.title}</strong><span className="table-subtext">{order.description || 'No description'}</span></td>
-                <td><span className={`priority ${order.priority}`}>{order.priority}</span></td>
-                <td><span className={`status-work ${order.status}`}>{order.status}</span></td>
-                <td>{new Date(order.created_at).toLocaleDateString()}</td>
-              </tr>
-            ))}
+            {filtered.map((order) => {
+              const canComplete =
+                order.status !== 'closed' &&
+                (canManage || (currentUser && order.technician_id === currentUser.id))
+              return (
+                <tr key={order.id}>
+                  <td>
+                    <strong>{order.title}</strong>
+                    <span className="table-subtext">
+                      {order.work_done ? `Completed: ${order.work_done}` : order.description || 'No description'}
+                    </span>
+                  </td>
+                  <td>
+                    <button type="button" className="link-cell" onClick={() => onSelectAsset(order.asset_id)}>
+                      {assetNameById.get(order.asset_id) ?? order.asset_id}
+                    </button>
+                  </td>
+                  <td><span className={`priority ${order.priority}`}>{order.priority}</span></td>
+                  <td><span className={`status-work ${order.status}`}>{order.status}</span></td>
+                  <td>
+                    {order.technician_id
+                      ? techNameById.get(order.technician_id) ??
+                        (currentUser?.id === order.technician_id ? currentUser.full_name : order.technician_id.slice(0, 8))
+                      : 'Unassigned'}
+                  </td>
+                  <td>{new Date(order.created_at).toLocaleDateString()}</td>
+                  <td>
+                    <div className="inline-actions">
+                      {canManage && order.status !== 'closed' && (
+                        <button className="secondary-button small" onClick={() => openAssignModal(order)}>
+                          Assign
+                        </button>
+                      )}
+                      {canComplete && (
+                        <button className="primary-button small" onClick={() => openCompleteModal(order)}>
+                          Complete
+                        </button>
+                      )}
+                      {order.status === 'closed' && <span className="table-subtext">Closed</span>}
+                    </div>
+                  </td>
+                </tr>
+              )
+            })}
           </tbody>
         </table>
         {!filtered.length && <div className="empty-state">No work orders found.</div>}
       </section>
+
+      {showCreate && (
+        <div className="modal-backdrop" onClick={() => setShowCreate(false)}>
+          <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <div><p className="eyebrow">Maintenance</p><h2>Create work order</h2></div>
+              <button className="icon-button" onClick={() => setShowCreate(false)}><X size={18} /></button>
+            </div>
+            <form className="form-stack" onSubmit={submitCreate}>
+              <label>
+                Asset
+                <select value={assetId} onChange={(e) => setAssetId(e.target.value)} required>
+                  {assets.filter((a) => a.is_active).map((a) => (
+                    <option key={a.id} value={a.id}>{a.name} ({a.location})</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Title
+                <input value={title} onChange={(e) => setTitle(e.target.value)} minLength={2} required />
+              </label>
+              <label>
+                Priority
+                <select value={priority} onChange={(e) => setPriority(e.target.value)}>
+                  {PRIORITIES.map((p) => <option key={p} value={p}>{p}</option>)}
+                </select>
+              </label>
+              <label>
+                Description (optional)
+                <textarea rows={3} value={description} onChange={(e) => setDescription(e.target.value)} />
+              </label>
+              {modalError && <p className="form-error">{modalError}</p>}
+              <div className="modal-footer">
+                <button type="button" className="secondary-button" onClick={() => setShowCreate(false)}>Cancel</button>
+                <button type="submit" className="primary-button compact" disabled={creating}>
+                  {creating ? 'Creating...' : 'Create work order'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {assigningOrder && (
+        <div className="modal-backdrop" onClick={() => setAssigningOrder(null)}>
+          <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <div><p className="eyebrow">Work order assignment</p><h2>{assigningOrder.title}</h2></div>
+              <button className="icon-button" onClick={() => setAssigningOrder(null)}><X size={18} /></button>
+            </div>
+            <form className="form-stack" onSubmit={submitAssign}>
+              {technicians.length ? (
+                <label>
+                  Select technician
+                  <select value={technicianId} onChange={(e) => setTechnicianId(e.target.value)} required>
+                    {technicians.map((tech) => (
+                      <option key={tech.id} value={tech.id}>
+                        {tech.full_name} ({tech.email})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : (
+                <p className="table-subtext">No active technicians found in the system.</p>
+              )}
+              {modalError && <p className="form-error">{modalError}</p>}
+              <div className="modal-footer">
+                <button type="button" className="secondary-button" onClick={() => setAssigningOrder(null)}>Cancel</button>
+                <button type="submit" className="primary-button compact" disabled={assigning || !technicians.length}>
+                  {assigning ? 'Assigning...' : 'Assign technician'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {completingOrder && (
+        <div className="modal-backdrop" onClick={() => setCompletingOrder(null)}>
+          <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <div><p className="eyebrow">Complete maintenance</p><h2>{completingOrder.title}</h2></div>
+              <button className="icon-button" onClick={() => setCompletingOrder(null)}><X size={18} /></button>
+            </div>
+            <form className="form-stack" onSubmit={submitComplete}>
+              <label>
+                Work done
+                <textarea
+                  rows={3}
+                  value={workDone}
+                  onChange={(e) => setWorkDone(e.target.value)}
+                  placeholder="Describe repair, calibration, or part replacement..."
+                  minLength={2}
+                  required
+                />
+              </label>
+              <label>
+                Notes (optional)
+                <input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Additional observations" />
+              </label>
+              {modalError && <p className="form-error">{modalError}</p>}
+              <div className="modal-footer">
+                <button type="button" className="secondary-button" onClick={() => setCompletingOrder(null)}>Cancel</button>
+                <button type="submit" className="primary-button compact" disabled={completing}>
+                  {completing ? 'Completing...' : 'Complete & log history'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
 
 export default function App() {
   const [authenticated, setAuthenticated] = useState(Boolean(localStorage.getItem('asset_health_token')))
+  const [currentUser, setCurrentUser] = useState<User | null>(null)
   const [page, setPage] = useState<Page>('overview')
   const [summary, setSummary] = useState<DashboardSummary | null>(null)
   const [trends, setTrends] = useState<AssetTrend[]>([])
+  const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null)
+  const [refreshTick, setRefreshTick] = useState(0)
   const location = useLocation()
   const navigate = useNavigate()
 
+  const logout = useCallback(() => {
+    localStorage.removeItem('asset_health_token')
+    setAuthenticated(false)
+    setCurrentUser(null)
+    setSelectedAssetId(null)
+    navigate('/')
+  }, [navigate])
+
   useEffect(() => {
+    const handleUnauthorized = () => logout()
+    window.addEventListener('auth:unauthorized', handleUnauthorized)
+    return () => window.removeEventListener('auth:unauthorized', handleUnauthorized)
+  }, [logout])
+
+  const loadOverviewAndUser = useCallback(() => {
     if (!authenticated) return
-    Promise.all([api.get('/dashboard'), api.get('/dashboard/trend')])
-      .then(([summaryResponse, trendResponse]) => {
+    Promise.all([
+      api.get<User>('/auth/me'),
+      api.get<DashboardSummary>('/dashboard'),
+      api.get<AssetTrend[]>('/dashboard/trend'),
+    ])
+      .then(([userResponse, summaryResponse, trendResponse]) => {
+        setCurrentUser(userResponse.data)
         setSummary(summaryResponse.data)
         setTrends(trendResponse.data)
       })
@@ -361,27 +1103,66 @@ export default function App() {
         setSummary(null)
         setTrends([])
       })
-  }, [authenticated, location.pathname])
+  }, [authenticated])
 
-  function logout() {
-    localStorage.removeItem('asset_health_token')
-    setAuthenticated(false)
-    navigate('/')
-  }
+  useEffect(() => {
+    loadOverviewAndUser()
+  }, [loadOverviewAndUser, location.pathname, refreshTick])
 
   if (!authenticated) {
     return <Routes><Route path="*" element={<LoginPage onLogin={() => setAuthenticated(true)} />} /></Routes>
   }
 
+  const triggerRefresh = () => setRefreshTick((tick) => tick + 1)
+
   return (
     <div className="app-shell">
-      <Sidebar page={page} onNavigate={setPage} onLogout={logout} />
+      <Sidebar page={page} currentUser={currentUser} onNavigate={setPage} onLogout={logout} />
       <main className="main-area">
-        {page === 'overview' && <Overview summary={summary} trends={trends} />}
-        {page === 'assets' && <AssetsPage />}
-        {page === 'alerts' && <AlertsPage />}
-        {page === 'work-orders' && <WorkOrdersPage />}
+        {page === 'overview' && (
+          <Overview
+            summary={summary}
+            trends={trends}
+            onNavigate={setPage}
+            onSelectAsset={setSelectedAssetId}
+          />
+        )}
+        {page === 'assets' && (
+          <AssetsPage
+            currentUser={currentUser}
+            refreshTick={refreshTick}
+            onSelectAsset={setSelectedAssetId}
+            onUpdated={triggerRefresh}
+          />
+        )}
+        {page === 'alerts' && (
+          <AlertsPage
+            currentUser={currentUser}
+            refreshTick={refreshTick}
+            onSelectAsset={setSelectedAssetId}
+            onUpdated={triggerRefresh}
+          />
+        )}
+        {page === 'work-orders' && (
+          <WorkOrdersPage
+            currentUser={currentUser}
+            refreshTick={refreshTick}
+            onSelectAsset={setSelectedAssetId}
+            onUpdated={triggerRefresh}
+          />
+        )}
+        {page === 'settings' && (
+          <SettingsPage currentUser={currentUser} onUserUpdated={triggerRefresh} />
+        )}
       </main>
+
+      {selectedAssetId && (
+        <AssetDetailModal
+          assetId={selectedAssetId}
+          onClose={() => setSelectedAssetId(null)}
+          onUpdated={triggerRefresh}
+        />
+      )}
     </div>
   )
 }

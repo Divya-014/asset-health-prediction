@@ -12,6 +12,41 @@ api.interceptors.request.use((config) => {
   return config
 })
 
+api.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    const url = String(error?.config?.url || '')
+    if (error?.response?.status === 401 && !url.includes('/auth/login') && !url.includes('/auth/signup')) {
+      window.dispatchEvent(new Event('auth:unauthorized'))
+    }
+    return Promise.reject(error)
+  },
+)
+
+export function getErrorMessage(error: unknown, fallback: string): string {
+  if (axios.isAxiosError(error)) {
+    const apiError = error.response?.data?.error
+    if (apiError) {
+      const firstDetail = Array.isArray(apiError.details) ? apiError.details[0]?.msg : undefined
+      return firstDetail ? `${apiError.message} (${firstDetail})` : String(apiError.message || fallback)
+    }
+    if (typeof error.response?.data?.detail === 'string') {
+      return error.response.data.detail
+    }
+  }
+  return fallback
+}
+
+export type UserRole = 'Admin' | 'Maintenance Manager' | 'Technician'
+
+export interface User {
+  id: string
+  full_name: string
+  email: string
+  role: UserRole
+  is_active: boolean
+}
+
 export interface DashboardSummary {
   active_assets: number
   good: number
@@ -76,4 +111,58 @@ export interface Alert {
   occurrence_count: number
   first_seen: string
   last_seen: string
+}
+
+export interface ScoreReason {
+  feature: string
+  label: string
+  impact: string
+}
+
+export interface HealthScore {
+  asset_id: string
+  scored_at: string
+  data_status: string
+  is_stale: boolean
+  health_score: number | null
+  failure_probability: number | null
+  health_band: string | null
+  rul_hours: number | null
+  top_reasons: ScoreReason[]
+}
+
+export interface RecommendationResponse {
+  asset_id: string
+  health_band: string | null
+  recommendation: string
+  uses_template: boolean
+}
+
+export interface SensorReading {
+  id: string
+  asset_id: string
+  timestamp: string
+  temperature: number
+  vibration: number
+  pressure: number
+  power_draw: number
+  runtime_hours: number | null
+  is_valid: boolean
+}
+
+export interface MaintenanceHistory {
+  id: string
+  asset_id: string
+  work_order_id: string | null
+  performed_by: string | null
+  work_done: string
+  performed_at: string
+  notes: string | null
+}
+
+export interface ReadingUploadResult {
+  asset_id: string
+  accepted: number
+  duplicates: number
+  rejected: number
 }
